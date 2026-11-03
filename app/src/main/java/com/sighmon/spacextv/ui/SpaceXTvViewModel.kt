@@ -79,6 +79,7 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
     private val launchSchedule = LaunchScheduleService()
     private val pageSize = 10
     private val cacheVersion = 29
+    private var playbackJob: Job? = null
     private var playbackStartedAt: Instant? = null
     private var lastNearLaunchRefreshDate: Instant? = null
     private var nearLaunchRefreshJob: Job? = null
@@ -215,7 +216,8 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
                     openExternal(broadcast.sourceUrl)
                     return
                 }
-                viewModelScope.launch {
+                playbackJob?.cancel()
+                playbackJob = viewModelScope.launch {
                     playbackStartedAt = Instant.now()
                     _state.update {
                         it.copy(
@@ -223,12 +225,14 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
                             resolvedBroadcast = null,
                             playerError = null,
                             galleryBroadcast = null,
-                            collectionBroadcast = null,
                         )
                     }
                     runCatching { resolver.resolve(broadcast) }
-                        .onSuccess { resolved -> _state.update { it.copy(resolvedBroadcast = resolved) } }
-                        .onFailure { error -> _state.update { it.copy(playerError = error.message ?: "Unable to resolve this broadcast.") } }
+                        .onSuccess { resolved -> _state.update { if (it.selectedBroadcast == broadcast) it.copy(resolvedBroadcast = resolved) else it } }
+                        .onFailure { error ->
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            _state.update { if (it.selectedBroadcast == broadcast) it.copy(playerError = error.message ?: "Unable to resolve this broadcast.") else it }
+                        }
                 }
             }
         }
@@ -241,10 +245,12 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
 
     fun openCollectionPhotos(images: List<GalleryImage>) {
         val collection = _state.value.collectionBroadcast ?: return
-        _state.update { it.copy(galleryBroadcast = collection.photoGalleryBroadcast(images), collectionBroadcast = null) }
+        _state.update { it.copy(galleryBroadcast = collection.photoGalleryBroadcast(images)) }
     }
 
     fun closePlayer() {
+        playbackJob?.cancel()
+        playbackJob = null
         recordPlaybackSession()
         _state.update { it.copy(selectedBroadcast = null, resolvedBroadcast = null, playerError = null) }
     }

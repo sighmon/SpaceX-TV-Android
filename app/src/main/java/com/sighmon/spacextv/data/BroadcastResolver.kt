@@ -108,26 +108,10 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
 
     private suspend fun xTweetBroadcast(tweetId: String, bearer: String, guest: String, queryId: String?): JSONObject {
         if (queryId.isNullOrBlank()) throw IllegalStateException("The app could not resolve X web playback credentials.")
-        val variables = jsonQueryValue(
-            mapOf(
-                "tweetId" to tweetId,
-                "withCommunity" to false,
-                "includePromotedContent" to false,
-                "withVoice" to false,
-            )
-        )
         val url = "https://x.com/i/api/graphql/$queryId/TweetResultByRestId" +
-            "?variables=${urlEncode(variables)}" +
-            "&features=${urlEncode(jsonQueryValue(tweetResultFeatures))}" +
-            "&fieldToggles=${urlEncode(jsonQueryValue(tweetResultFieldToggles))}"
+            "?variables=${urlEncode(jsonQueryValue(tweetResultVariables(tweetId)))}"
         val body = http.getString(url, xWebHeaders(bearer, guest))
-        val card = JSONObject(body)
-            .getJSONObject("data")
-            .getJSONObject("tweetResult")
-            .getJSONObject("result")
-            .optJSONObject("card")
-            ?: throw IllegalStateException("No playable HLS or MP4 stream was found for this broadcast.")
-        val bindingValues = card.getJSONObject("legacy").getJSONArray("binding_values")
+        val bindingValues = tweetBindingValues(body)
         val values = (0 until bindingValues.length()).associate {
             val item = bindingValues.getJSONObject(it)
             item.getString("key") to item.getJSONObject("value")
@@ -172,8 +156,7 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
             val script = runCatching { http.getString(scriptUrl, userAgentHeaders()) }.getOrNull() ?: continue
             if (bearerToken == null) bearerToken = webBearerToken(script)
             if (tweetResultQueryId == null) tweetResultQueryId = tweetResultByRestIdQueryId(script)
-            val seen = visited.toMutableSet()
-            candidates = prioritizeWebScripts(webScriptUrls(script, scriptUrl) + candidates).filter { seen.add(it) }
+            candidates = nextWebScriptCandidates(webScriptUrls(script, scriptUrl), candidates, visited)
         }
 
         if (bearerToken == null) throw IllegalStateException("The app could not resolve X web playback credentials.")
@@ -215,13 +198,13 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
         }
     }
 
-    private fun webScriptUrls(body: String, baseUrl: String? = null): List<String> {
+    internal fun webScriptUrls(body: String, baseUrl: String? = null): List<String> {
         val seen = linkedSetOf<String>()
         Regex("""https://abs\.twimg\.com/(?:responsive-web/client-web|x-web/x-web)/[^"'<>\s`]+\.js\b""")
             .findAll(body)
             .forEach { seen += it.value }
         if (baseUrl != null) {
-            Regex("""["']((?:\./|\.\./)?(?:assets/)?[^"'<>\s`]+\.js)["']""")
+            Regex("""["'`]((?:\./|\.\./)?(?:assets/)?[^"'<>\s`]+\.js)["'`]""")
                 .findAll(body)
                 .map { it.groupValues[1] }
                 .filter { it.startsWith("./") || it.startsWith("../") || it.startsWith("assets/") }
@@ -235,9 +218,10 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
         return patterns.firstNotNullOfOrNull { Regex(it).find(body)?.groupValues?.getOrNull(1) }
     }
 
-    private fun tweetResultByRestIdQueryId(body: String): String? =
+    internal fun tweetResultByRestIdQueryId(body: String): String? =
         Regex("""queryId:"([^"]+)",operationName:"TweetResultByRestId"""").find(body)?.groupValues?.getOrNull(1)
             ?: Regex("""operationName:"TweetResultByRestId",queryId:"([^"]+)"""").find(body)?.groupValues?.getOrNull(1)
+            ?: Regex("""[{,]id:["'`]([^"'`]{1,80})["'`][^"'`]{0,80}name:["'`]TweetResultByRestId["'`]""").find(body)?.groupValues?.getOrNull(1)
 
     private fun resolveWebScriptUrl(relative: String, baseUrl: String): String? {
         return runCatching {
@@ -267,10 +251,38 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
         val name = url.substringAfterLast('/')
         return when {
             name.startsWith("guest-token-") -> 0
-            name.startsWith("main.") -> 1
-            name.startsWith("entry-") || name.contains("entry-client") -> 2
-            else -> 3
+            name.startsWith("startup-") && !name.startsWith("startup-vendor") -> 1
+            name.startsWith("main.") -> 2
+            name.startsWith("entry-") || name.contains("entry-client") -> 3
+            name.contains("prefetch-tweet-result") || name.contains("TweetResultByRestId") -> 4
+            else -> 9
         }
+    }
+
+    internal fun nextWebScriptCandidates(discovered: List<String>, queued: List<String>, visited: Set<String>): List<String> {
+        val fresh = discovered.filterNot { it in visited }.distinct()
+        if (fresh.size <= 8) {
+            val front = prioritizeWebScripts(fresh)
+            val back = queued.filterNot { it in visited || it in front }
+            // Stable sorting keeps small-module imports ahead of equal-priority backlog.
+            return (front + back).sortedBy(::webScriptPriority)
+        }
+        val interesting = fresh.filter { webScriptPriority(it) <= 4 }
+        val tail = prioritizeWebScripts(fresh.filter { webScriptPriority(it) > 4 }).take(5)
+        return (prioritizeWebScripts(interesting + queued) + tail).distinct().filterNot { it in visited }
+    }
+
+    internal fun tweetResultVariables(tweetId: String): Map<String, Any> = mapOf(
+        "restId" to tweetId,
+        "withFocalTweet" to true,
+    ) + tweetResultRelayVariables
+
+    internal fun tweetBindingValues(body: String): org.json.JSONArray {
+        val data = JSONObject(body).optJSONObject("data")
+        val result = (data?.optJSONObject("tweetResult") ?: data?.optJSONObject("tweet_result_by_rest_id"))
+            ?.optJSONObject("result")
+        return result?.optJSONObject("card")?.optJSONObject("legacy")?.optJSONArray("binding_values")
+            ?: throw IllegalStateException("No playable HLS or MP4 stream was found for this broadcast.")
     }
 
     private fun jsonQueryValue(value: Map<String, Any>): String = JSONObject(value).toString()
@@ -312,41 +324,12 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
 
 private class NotStartedException(message: String) : Exception(message)
 
-private val tweetResultFeatures: Map<String, Any> = mapOf(
-    "creator_subscriptions_tweet_preview_api_enabled" to true,
-    "premium_content_api_read_enabled" to true,
-    "communities_web_enable_tweet_community_results_fetch" to true,
-    "c9s_tweet_anatomy_moderator_badge_enabled" to true,
-    "responsive_web_grok_analyze_button_fetch_trends_enabled" to true,
-    "responsive_web_grok_analyze_post_followups_enabled" to true,
-    "rweb_cashtags_composer_attachment_enabled" to true,
-    "responsive_web_jetfuel_frame" to true,
-    "responsive_web_grok_share_attachment_enabled" to true,
-    "responsive_web_grok_annotations_enabled" to true,
-    "articles_preview_enabled" to true,
-    "responsive_web_edit_tweet_api_enabled" to true,
-    "graphql_is_translatable_rweb_tweet_is_translatable_enabled" to true,
-    "view_counts_everywhere_api_enabled" to true,
-    "longform_notetweets_consumption_enabled" to true,
-    "responsive_web_twitter_article_tweet_consumption_enabled" to true,
-    "tweet_awards_web_tipping_enabled" to false,
-    "responsive_web_grok_show_grok_translated_post" to true,
-    "responsive_web_grok_analysis_button_from_backend" to true,
-    "standardized_nudges_misinfo" to true,
-    "tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled" to true,
-    "longform_notetweets_rich_text_read_enabled" to true,
-    "longform_notetweets_inline_media_enabled" to true,
-    "responsive_web_grok_image_annotation_enabled" to true,
-    "responsive_web_grok_imagine_annotation_enabled" to true,
-    "responsive_web_grok_community_note_auto_translation_is_enabled" to true,
-    "responsive_web_enhance_cards_enabled" to true,
-)
-
-private val tweetResultFieldToggles: Map<String, Any> = mapOf(
-    "withArticleRichContentState" to true,
-    "withArticlePlainText" to true,
-    "withGrokAnalyze" to true,
-    "withDisallowedReplyControls" to true,
+private val tweetResultRelayVariables: Map<String, Any> = mapOf(
+    "__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider" to false,
+    "__relay_internal__pv__xclientsfeaturestweetcomponentsgrokanalyzepostrelayprovider" to false,
+    "__relay_internal__pv__xclientsfeaturestranslationnoteautotranslationenabledrelayprovider" to false,
+    "__relay_internal__pv__xclientsfeaturestranslationgroktranslatedpostenabledrelayprovider" to false,
+    "__relay_internal__pv__sportspostcontextenabledrelayprovider" to false,
 )
 
 private fun JSONObject.hasNotStarted(): Boolean = when (optString("state").lowercase()) {

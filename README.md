@@ -12,13 +12,21 @@ The app is implemented in Kotlin with Jetpack Compose for TV dependencies and a 
 
 Apple SpaceX TV: https://github.com/sighmon/SpaceX-TV
 
-Feature-complete against Apple build commit:
+Synced applicable Android client changes through Apple commit:
 
 ```text
-054b2ccff0f62bb59b237cdcf5ba396bcfd50463
+517041947d6350d83c32b496c004da4009a2274a
 ```
 
-Commit summary: `054b2cc Use tvOS size display when an iOS device is connected to a 4K monitor`
+Commit summary: `5170419 Check and update expired broadcast URLs when updating the cache`
+
+Latest sync includes:
+
+- Returning from collection videos and photo galleries to the originating collection.
+- Full-screen photo navigation with animated transitions, adjacent-image preloading, play/pause, replay, and fit/fill controls. Failed image loads keep the current photo visible.
+- Shared image requests and a byte-bounded bitmap cache so preloading does not replace the displayed image.
+- X Relay broadcast lookup, current and legacy response formats, and prioritized web-module discovery.
+- Compatibility with the shared hosted cache's replay URL repair. That repair runs in the Apple repository's server-side cache updater; this Android repository does not deploy or duplicate those scripts.
 
 Android parity included through this commit:
 
@@ -41,6 +49,7 @@ Android parity included through this commit:
 Platform differences:
 
 - Apple-only iOS external display/AirPlay/Now Playing controls are not applicable to Android TV.
+- Android galleries retain the thumbnail browser and use on-screen controls; Apple-specific pinch/zoom and swipe-to-dismiss gestures are not ported.
 - Android playback currently uses platform `VideoView`; the Apple app uses `AVPlayerViewController`.
 - Phone/tablet layouts are intended for easier testing and use the same feature set with compact spacing; the primary product target remains Android TV.
 
@@ -48,6 +57,7 @@ Platform differences:
 
 ```sh
 ./gradlew assembleDebug
+./gradlew testDebugUnitTest
 ```
 
 Use JDK 17 or newer to build. If your system Java is too old, set `org.gradle.java.home` locally in `~/.gradle/gradle.properties` or via your shell/IDE environment rather than committing a machine-specific path.

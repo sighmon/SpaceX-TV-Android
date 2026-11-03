@@ -3,12 +3,18 @@ package com.sighmon.spacextv.ui
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.view.MotionEvent
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -80,15 +87,11 @@ import com.sighmon.spacextv.data.NextLaunch
 import com.sighmon.spacextv.data.PostMediaItem
 import com.sighmon.spacextv.data.SourceKind
 import com.sighmon.spacextv.R
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import java.net.URL
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.LinkedHashMap
 
 private val SpaceBlack = Color(0xFF05070A)
 private val Panel = Color(0xFF111722)
@@ -110,6 +113,7 @@ fun SpaceXTvApp(model: SpaceXTvViewModel) {
 
     Box(Modifier.fillMaxSize().background(SpaceBlack)) {
         when {
+            selectedBroadcast != null -> PlayerScreen(state, model::closePlayer)
             galleryBroadcast != null -> GalleryScreen(galleryBroadcast, model::closeGallery)
             collectionBroadcast != null -> CollectionScreen(
                 collection = collectionBroadcast,
@@ -117,7 +121,6 @@ fun SpaceXTvApp(model: SpaceXTvViewModel) {
                 onVideo = model::playCollectionVideo,
                 onPhotos = model::openCollectionPhotos,
             )
-            selectedBroadcast != null -> PlayerScreen(state, model::closePlayer)
             showsSettings -> SettingsScreen(
                 state = state,
                 onTokenChange = model::setToken,
@@ -835,7 +838,7 @@ private fun GalleryScreen(broadcast: Broadcast, onBack: () -> Unit) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxWidth < 600.dp
-        Column(Modifier.fillMaxSize().padding(if (compact) 18.dp else 48.dp)) {
+        if (fullScreenImage == null) Column(Modifier.fillMaxSize().padding(if (compact) 18.dp else 48.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicText(broadcast.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(Color.White, fontSize = if (compact) 22.sp else 28.sp, fontWeight = FontWeight.Bold))
                 Spacer(Modifier.width(20.dp))
@@ -849,7 +852,7 @@ private fun GalleryScreen(broadcast: Broadcast, onBack: () -> Unit) {
             }
         }
         fullScreenImage?.let { image ->
-            FullScreenGalleryImage(image, onDismiss = { fullScreenImage = null })
+            FullScreenGalleryImage(broadcast.galleryImages, image, onDismiss = { fullScreenImage = null })
         }
     }
 }
@@ -958,16 +961,93 @@ private fun GalleryImageTile(image: GalleryImage, compact: Boolean, onClick: (()
 }
 
 @Composable
-private fun FullScreenGalleryImage(image: GalleryImage, onDismiss: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center,
-    ) {
-        RemoteImage(image.url, Modifier.fillMaxSize())
+private fun FullScreenGalleryImage(images: List<GalleryImage>, initialImage: GalleryImage, onDismiss: () -> Unit) {
+    var index by remember(initialImage) { mutableStateOf(images.indexOf(initialImage).coerceAtLeast(0)) }
+    var displayed by remember(initialImage) { mutableStateOf<Pair<Int, Bitmap>?>(null) }
+    var forward by remember { mutableStateOf(true) }
+    var playing by remember { mutableStateOf(false) }
+    var fill by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf(false) }
+    var failedTarget by remember { mutableStateOf<Int?>(null) }
+    var complete by remember { mutableStateOf(false) }
+    var navigationJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+
+    suspend fun show(target: Int, movesForward: Boolean): Boolean {
+        val bitmap = BitmapMemoryCache.load(images[target].url)
+        if (bitmap == null) {
+            playing = false
+            error = true
+            failedTarget = target
+            return false
+        }
+        forward = movesForward
+        displayed = target to bitmap
+        index = target
+        error = false
+        failedTarget = null
+        complete = false
+        return true
+    }
+    fun move(offset: Int) {
+        navigationJob?.cancel()
+        playing = false
+        navigationJob = scope.launch {
+            show((index + offset + images.size) % images.size, offset >= 0)
+        }
+    }
+    LaunchedEffect(initialImage) { navigationJob = scope.launch { show(index, true) } }
+    LaunchedEffect(index, displayed != null) {
+        if (displayed != null) {
+            listOf(index + 1, index - 1).filter { it in images.indices }.forEach { BitmapMemoryCache.load(images[it].url) }
+        }
+    }
+    LaunchedEffect(playing, index, displayed != null) {
+        if (playing && displayed != null) {
+            delay(5_000)
+            if (index == images.lastIndex) {
+                playing = false
+                complete = true
+            } else {
+                show(index + 1, true)
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        AnimatedContent(
+            targetState = displayed,
+            transitionSpec = {
+                slideInHorizontally { if (forward) it else -it } togetherWith
+                    slideOutHorizontally { if (forward) -it else it }
+            },
+            contentKey = { it?.first },
+            label = "Gallery photo",
+        ) { page ->
+            if (page != null) {
+                Image(page.second.asImageBitmap(), images[page.first].altText, Modifier.fillMaxSize(),
+                    contentScale = if (fill) ContentScale.Crop else ContentScale.Fit)
+            }
+        }
         HeaderIconButton(R.drawable.ic_arrow_back, "Back", onDismiss, Modifier.align(Alignment.TopStart).padding(24.dp))
+        Column(Modifier.align(Alignment.BottomCenter).background(Color.Black.copy(alpha = 0.7f)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (error) BasicText("Image could not be loaded. Try again; the current photo stays on screen.", style = TextStyle(Color.White))
+            if (complete) BasicText("Slideshow complete", style = TextStyle(Color.White))
+            BasicText("${index + 1} / ${images.size}", style = TextStyle(Color.White))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (images.size > 1) {
+                    TvButton("Previous", { move(-1) })
+                    TvButton(if (playing) "Pause" else if (complete) "Replay" else "Play", {
+                        navigationJob?.cancel()
+                        if (complete || displayed == null) {
+                            navigationJob = scope.launch { if (show(if (complete) 0 else index, true)) playing = true }
+                        } else playing = !playing
+                    })
+                    TvButton("Next", { move(1) })
+                }
+                TvButton(if (fill) "Fit" else "Fill", { fill = !fill })
+                if (error) TvButton("Retry", { navigationJob?.cancel(); navigationJob = scope.launch { show(failedTarget ?: index, true) } })
+            }
+        }
     }
 }
 
@@ -1065,11 +1145,7 @@ private fun RemoteImage(url: String?, modifier: Modifier) {
     LaunchedEffect(url) {
         bitmap = BitmapMemoryCache.get(url)
         if (!url.isNullOrBlank()) {
-            val loaded = bitmap ?: withContext(Dispatchers.IO) {
-                runCatching {
-                    URL(url).openStream().use { BitmapFactory.decodeStream(it) }
-                }.getOrNull()
-            }
+            val loaded = bitmap ?: BitmapMemoryCache.load(url)
             if (loaded != null) {
                 BitmapMemoryCache.put(url, loaded)
                 bitmap = loaded
@@ -1083,21 +1159,6 @@ private fun RemoteImage(url: String?, modifier: Modifier) {
         Box(modifier.background(Color(0xFF151D28))) {
             BasicText("SPACEX", modifier = Modifier.align(Alignment.Center), style = TextStyle(Color(0xFF6F7F94), fontSize = 18.sp, fontWeight = FontWeight.Bold))
         }
-    }
-}
-
-private object BitmapMemoryCache {
-    private const val MaxEntries = 80
-    private val images = object : LinkedHashMap<String, Bitmap>(MaxEntries, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > MaxEntries
-    }
-
-    @Synchronized
-    fun get(url: String?): Bitmap? = if (url.isNullOrBlank()) null else images[url]
-
-    @Synchronized
-    fun put(url: String, bitmap: Bitmap) {
-        images[url] = bitmap
     }
 }
 
