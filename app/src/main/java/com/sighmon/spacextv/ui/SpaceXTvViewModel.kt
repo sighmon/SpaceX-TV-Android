@@ -19,7 +19,7 @@ import com.sighmon.spacextv.data.PostMediaItem
 import com.sighmon.spacextv.data.ResolvedBroadcast
 import com.sighmon.spacextv.data.SettingsStore
 import com.sighmon.spacextv.data.SourceKind
-import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +29,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -110,6 +113,7 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
 
     fun refresh() {
         val current = _state.value
+        if (current.nextLaunchError != null) loadNextLaunch()
         viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -296,14 +300,23 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
 
     private fun loadNextLaunch() {
         if (!_state.value.showsNextLaunchCountdown) return
+        _state.update { it.copy(nextLaunchError = null) }
         viewModelScope.launch {
-            val next = async { launchSchedule.nextLaunch() }
-            runCatching { next.await() }
-                .onSuccess { launch ->
-                    _state.update { it.copy(nextLaunch = launch, nextLaunchError = null) }
-                    watchNearLaunchWindow(launch.launchDate)
+            try {
+                val launch = launchSchedule.nextLaunch()
+                _state.update { it.copy(nextLaunch = launch, nextLaunchError = null) }
+                watchNearLaunchWindow(launch.launchDate)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val message = when (error) {
+                    is UnknownHostException -> "Can't reach the launch service. Check your internet connection and try refreshing."
+                    is SocketTimeoutException -> "The launch service took too long to respond. Try refreshing in a moment."
+                    is IOException -> "Couldn't connect to the launch service. Check your internet connection and try refreshing."
+                    else -> "Couldn't load the launch schedule. Try refreshing in a moment."
                 }
-                .onFailure { error -> _state.update { it.copy(nextLaunchError = error.message ?: "Unable to load next launch.") } }
+                _state.update { it.copy(nextLaunchError = message) }
+            }
         }
     }
 

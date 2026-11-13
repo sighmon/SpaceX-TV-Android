@@ -460,7 +460,7 @@ private fun LaunchStrip(nextLaunch: NextLaunch?, error: String?) {
             when {
                 nextLaunch != null -> NextLaunchCountdown(nextLaunch, compact = compact)
                 error != null -> Box(Modifier.widthIn(max = 900.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFF0D131D)).border(1.dp, Line, RoundedCornerShape(8.dp)).padding(16.dp)) {
-                    BasicText("Next launch unavailable: $error", maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(SoftText, fontSize = 16.sp))
+                    BasicText("Next launch unavailable: $error", style = TextStyle(SoftText, fontSize = 16.sp))
                 }
                 else -> Box(Modifier.widthIn(max = 900.dp).fillMaxWidth().height(72.dp), contentAlignment = Alignment.CenterEnd) {
                     BasicText("Loading next launch...", style = TextStyle(SoftText, fontSize = 18.sp, fontWeight = FontWeight.Bold))
