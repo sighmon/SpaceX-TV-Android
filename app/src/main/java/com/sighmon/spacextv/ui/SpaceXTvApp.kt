@@ -456,13 +456,15 @@ private fun LoadMoreTile(isLoading: Boolean, onLoadMore: () -> Unit) {
 private fun LaunchStrip(nextLaunch: NextLaunch?, error: String?) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 760.dp
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        // Compact timer: 212.dp, plus a 16.dp gap and 240.dp for launch details.
+        val stacked = maxWidth < 468.dp
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
             when {
-                nextLaunch != null -> NextLaunchCountdown(nextLaunch, compact = compact)
-                error != null -> Box(Modifier.widthIn(max = 900.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFF0D131D)).border(1.dp, Line, RoundedCornerShape(8.dp)).padding(16.dp)) {
+                nextLaunch != null -> NextLaunchCountdown(nextLaunch, compact = compact, stacked = stacked)
+                error != null -> Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFF0D131D)).border(1.dp, Line, RoundedCornerShape(8.dp)).padding(16.dp)) {
                     BasicText("Next launch unavailable: $error", style = TextStyle(SoftText, fontSize = 16.sp))
                 }
-                else -> Box(Modifier.widthIn(max = 900.dp).fillMaxWidth().height(72.dp), contentAlignment = Alignment.CenterEnd) {
+                else -> Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.CenterStart) {
                     BasicText("Loading next launch...", style = TextStyle(SoftText, fontSize = 18.sp, fontWeight = FontWeight.Bold))
                 }
             }
@@ -471,7 +473,7 @@ private fun LaunchStrip(nextLaunch: NextLaunch?, error: String?) {
 }
 
 @Composable
-private fun NextLaunchCountdown(launch: NextLaunch, compact: Boolean) {
+private fun NextLaunchCountdown(launch: NextLaunch, compact: Boolean, stacked: Boolean) {
     var now by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(launch.launchDate) {
         while (true) {
@@ -508,15 +510,15 @@ private fun NextLaunchCountdown(launch: NextLaunch, compact: Boolean) {
         }
     }
 
-    if (compact) {
-        Column(Modifier.widthIn(max = 900.dp).fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.End) {
+    if (stacked) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.Start) {
             summary()
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 units()
             }
         }
     } else {
-        Row(Modifier.widthIn(max = 900.dp).fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 28.dp), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.weight(1f)) { summary() }
             Box(contentAlignment = Alignment.CenterEnd) {
                 units()
