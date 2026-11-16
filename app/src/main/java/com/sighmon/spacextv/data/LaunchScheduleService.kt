@@ -5,7 +5,7 @@ import java.time.Instant
 
 class LaunchScheduleService(private val http: HttpClient = HttpClient()) {
     private val tilesUrl = "https://content.spacex.com/api/spacex-website/launches-page-tiles/upcoming"
-    private val timingsUrl = "https://sxcontent9668.azureedge.us/cms-assets/future_missions.json"
+    private val timingsUrl = "https://content.spacex.com/cms-assets/future_missions.json"
 
     suspend fun nextLaunch(now: Instant = Instant.now()): NextLaunch {
         val tiles = org.json.JSONArray(http.getString(tilesUrl, userAgentHeaders())).asObjectsPublic()
