@@ -1,4 +1,4 @@
-# SpaceX TV Android
+# Space TV Android
 
 Android TV port of the SwiftUI/tvOS/iOS [SpaceX TV](https://github.com/sighmon/SpaceX-TV) app.
 

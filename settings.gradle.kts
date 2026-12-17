@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SpaceXTVAndroid"
+rootProject.name = "Space TV"
 include(":app")
