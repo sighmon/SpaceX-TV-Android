@@ -145,7 +145,6 @@ fun SpaceXTvApp(model: SpaceXTvViewModel) {
                 onDebugOverlayChange = model::setShowsPlayerDebugOverlay,
                 onCountdownChange = model::setShowsNextLaunchCountdown,
                 onCardFiltersChange = model::setShowsCardFilters,
-                onLogosChange = model::setShowsSpaceXLogos,
                 onMp4PreferenceChange = model::setPrefersMp4Playback,
                 onClearCaches = model::clearCaches,
                 onRefresh = {
@@ -621,7 +620,6 @@ private fun SettingsScreen(
     onDebugOverlayChange: (Boolean) -> Unit,
     onCountdownChange: (Boolean) -> Unit,
     onCardFiltersChange: (Boolean) -> Unit,
-    onLogosChange: (Boolean) -> Unit,
     onMp4PreferenceChange: (Boolean) -> Unit,
     onClearCaches: () -> Unit,
     onRefresh: () -> Unit,
@@ -641,7 +639,6 @@ private fun SettingsScreen(
             SettingsGroup("Home") {
                 ToggleRow("Next launch countdown", state.showsNextLaunchCountdown, onCountdownChange)
                 ToggleRow("Card filters", state.showsCardFilters, onCardFiltersChange)
-                ToggleRow("SpaceX logos", state.showsSpaceXLogos, onLogosChange)
             }
             SettingsGroup("Playback") {
                 ToggleRow("Prefer MP4 playback", state.prefersMp4Playback, onMp4PreferenceChange)

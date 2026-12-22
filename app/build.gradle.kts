@@ -15,7 +15,7 @@ android {
         applicationId = "com.sighmon.spacextv"
         minSdk = 24
         targetSdk = 37
-        versionCode = 11
+        versionCode = 12
         versionName = "1.5"
     }
 
