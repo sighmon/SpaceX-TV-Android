@@ -9,11 +9,12 @@ import java.time.format.DateTimeFormatter
 private val publicationDate = DateTimeFormatter.ofPattern("MMM d, yyyy").withZone(ZoneId.systemDefault())
 
 internal fun Broadcast.cardStatus(): String? = when {
-    isLive == true -> "Live"
-    isUpcoming -> "Upcoming"
-    isPinned -> "Pinned"
+    isLive == true -> "LIVE"
+    isUpcoming -> "UPCOMING"
     else -> null
 }
+
+internal fun Broadcast.showsPin(): Boolean = isPinned && sourceKind == SourceKind.X_BROADCAST
 
 internal fun Broadcast.cardCaption(): String {
     mediaSummaryLabel?.let { return it.replace(" - ", " · ") }

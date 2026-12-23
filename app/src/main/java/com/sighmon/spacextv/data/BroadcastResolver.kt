@@ -12,12 +12,12 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
 
     suspend fun resolve(broadcast: Broadcast): ResolvedBroadcast {
         return when (broadcast.sourceKind) {
-            SourceKind.HLS -> ResolvedBroadcast(broadcast.title, broadcast.sourceUrl, broadcast.thumbnailUrl)
+            SourceKind.HLS -> ResolvedBroadcast(broadcast.title, broadcast.sourceUrl, broadcast.thumbnailUrl, broadcast.isLive)
             SourceKind.YOUTUBE -> throw IllegalStateException("YouTube launch pages open outside the native player.")
             SourceKind.X_BROADCAST -> {
                 val stream = broadcast.streamUrl
                 if (stream != null) {
-                    ResolvedBroadcast(broadcast.title, highestQualityStreamUrl(stream), broadcast.thumbnailUrl)
+                    ResolvedBroadcast(broadcast.title, highestQualityStreamUrl(stream), broadcast.thumbnailUrl, broadcast.isLive)
                 } else {
                     val resolved = resolveStatusUrl(broadcast.sourceUrl)
                     resolved.copy(title = broadcast.title, thumbnailUrl = broadcast.thumbnailUrl ?: resolved.thumbnailUrl)
@@ -61,10 +61,10 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
                 title = broadcast.optString("status").ifBlank { null },
                 streamUrl = highestQualityStreamUrl(stream),
                 thumbnailUrl = thumbnail,
-                isLive = broadcast.optString("state").equals("running", ignoreCase = true),
+                isLive = broadcast.runningState(),
             )
         } catch (error: NotStartedException) {
-            throw IllegalStateException(error.message)
+            throw error
         } catch (error: Exception) {
             if (!broadcastId.all { it.isDigit() }) throw error
             return xTweetBroadcastStream(broadcastId, bearer, guest, webConfiguration.tweetResultByRestIdQueryId)
@@ -74,7 +74,7 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
     private suspend fun xTweetBroadcastStream(tweetId: String, bearer: String, guest: String, queryId: String?): ResolvedBroadcast {
         val broadcast = xTweetBroadcast(tweetId, bearer, guest, queryId)
         if (broadcast.hasNotStarted()) {
-            throw IllegalStateException(notStartedMessage(broadcast.tweetScheduledStart()))
+            throw NotStartedException(notStartedMessage(broadcast.tweetScheduledStart()))
         }
         val mediaKey = broadcast.optString("media_key")
         if (mediaKey.isBlank()) throw IllegalStateException("No playable HLS or MP4 stream was found for this broadcast.")
@@ -86,7 +86,7 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
             title = broadcast.optString("status").ifBlank { null },
             streamUrl = highestQualityStreamUrl(stream),
             thumbnailUrl = thumbnail,
-            isLive = broadcast.optString("state").equals("running", ignoreCase = true),
+            isLive = broadcast.runningState(),
         )
     }
 
@@ -322,7 +322,7 @@ class BroadcastResolver(private val http: HttpClient = HttpClient()) {
     }
 }
 
-private class NotStartedException(message: String) : Exception(message)
+internal class NotStartedException(message: String) : IllegalStateException(message)
 
 private val tweetResultRelayVariables: Map<String, Any> = mapOf(
     "__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider" to false,
@@ -331,6 +331,9 @@ private val tweetResultRelayVariables: Map<String, Any> = mapOf(
     "__relay_internal__pv__xclientsfeaturestranslationgroktranslatedpostenabledrelayprovider" to false,
     "__relay_internal__pv__sportspostcontextenabledrelayprovider" to false,
 )
+
+internal fun JSONObject.runningState(): Boolean? =
+    (opt("state") as? String)?.takeIf { it.isNotBlank() }?.equals("running", ignoreCase = true)
 
 private fun JSONObject.hasNotStarted(): Boolean = when (optString("state").lowercase()) {
     "not_started", "pre_published" -> true

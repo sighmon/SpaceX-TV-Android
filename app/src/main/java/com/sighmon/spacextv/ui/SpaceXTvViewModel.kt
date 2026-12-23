@@ -81,7 +81,7 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
     private val resolver = BroadcastResolver()
     private val launchSchedule = LaunchScheduleService()
     private val pageSize = 10
-    private val cacheVersion = 29
+    private val cacheVersion = 30
     private var playbackJob: Job? = null
     private var playbackStartedAt: Instant? = null
     private var lastNearLaunchRefreshDate: Instant? = null
@@ -200,6 +200,7 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
 
     fun clearCaches() {
         settings.clearCaches()
+        discovery.clearChecks()
         _state.update {
             it.copy(
                 appDataCacheCreatedAt = null,
@@ -250,6 +251,30 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
     fun openCollectionPhotos(images: List<GalleryImage>) {
         val collection = _state.value.collectionBroadcast ?: return
         _state.update { it.copy(galleryBroadcast = collection.photoGalleryBroadcast(images)) }
+    }
+
+    fun onLiveChanged(live: Boolean) {
+        val current = _state.value
+        val selected = current.selectedBroadcast ?: return
+        val resolved = current.resolvedBroadcast ?: return
+        val card = current.broadcasts.firstOrNull { it.id == selected.id } ?: return
+        if (card.isLive == live && !card.isUpcoming) return
+        if (!live && card.isLive != true && !card.isUpcoming && card.streamUrl != null) return
+        val updated = card.copy(isLive = live, isUpcoming = false, streamUrl = resolved.streamUrl)
+        discovery.recordCheck(updated, Instant.now())
+        replaceCard(card, updated)
+    }
+
+    private fun replaceCard(card: Broadcast, updated: Broadcast) {
+        val current = _state.value
+        if (updated == card || card !in current.broadcasts) return
+        val broadcasts = current.broadcasts.map { if (it.id == card.id) updated else it }
+        _state.update { it.copy(broadcasts = broadcasts) }
+        // Keep the original creation date so playback never extends the daily cache.
+        if (current.appDataCacheCreatedAt != null) {
+            val cache = settings.cachedBroadcastsJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (cache != null) settings.cachedBroadcastsJson = cache.put("broadcasts", broadcasts.broadcastsToJson()).toString()
+        }
     }
 
     fun closePlayer() {
@@ -389,6 +414,17 @@ class SpaceXTvViewModel(private val context: Context) : ViewModel() {
                 loadingState = LoadingState.Loaded,
             )
         }
+        // A daily grid can outlive a launch. Revalidate only time-sensitive X
+        // links and leave the cached cards visible while the request runs.
+        val linked = broadcasts.filter { it.checkFingerprint != null }
+        linked.forEach { discovery.recordCheck(it, createdAt) }
+        if (createdAt.plusSeconds(900) <= Instant.now()) {
+            viewModelScope.launch {
+                linked.filter { it.isLive == true || it.streamUrl == null }.forEach { card ->
+                    replaceCard(card, discovery.recheck(card))
+                }
+            }
+        }
         return true
     }
 
@@ -430,6 +466,7 @@ private fun List<Broadcast>.broadcastsToJson(): JSONArray = JSONArray().also { a
                 .put("mediaItems", broadcast.mediaItems.mediaItemsToJson())
                 .put("isPinned", broadcast.isPinned)
                 .put("isLive", broadcast.isLive)
+                .put("checkFingerprint", broadcast.checkFingerprint)
                 .put("isUpcoming", broadcast.isUpcoming)
         )
     }
@@ -474,6 +511,7 @@ private fun JSONArray.toBroadcasts(): List<Broadcast> = (0 until length()).mapNo
             isPinned = objectValue.optBoolean("isPinned"),
             isLive = if (objectValue.has("isLive") && !objectValue.isNull("isLive")) objectValue.optBoolean("isLive") else null,
             isUpcoming = objectValue.optBoolean("isUpcoming"),
+            checkFingerprint = objectValue.cleanString("checkFingerprint"),
         )
     }
 }

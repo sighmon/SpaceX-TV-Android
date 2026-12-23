@@ -3,11 +3,7 @@ package com.sighmon.spacextv.ui
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Build
-import android.view.MotionEvent
-import android.widget.MediaController
-import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
@@ -89,7 +85,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.sighmon.spacextv.R
 import com.sighmon.spacextv.data.Broadcast
 import com.sighmon.spacextv.data.ContentKind
@@ -130,7 +125,7 @@ fun SpaceXTvApp(model: SpaceXTvViewModel) {
 
     Box(Modifier.fillMaxSize().background(SpaceBlack).safeDrawingPadding()) {
         when {
-            selectedBroadcast != null -> PlayerScreen(state, model::closePlayer)
+            selectedBroadcast != null -> PlayerScreen(state, model::closePlayer, model::onLiveChanged)
             galleryBroadcast != null -> GalleryScreen(galleryBroadcast, model::closeGallery)
             collectionBroadcast != null -> CollectionScreen(
                 collection = collectionBroadcast,
@@ -404,7 +399,6 @@ private fun BroadcastTile(broadcast: Broadcast, onClick: () -> Unit, titleOverri
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val shape = RoundedCornerShape(16.dp)
-    val status = broadcast.cardStatus()
     val tv = isTelevisionUi()
     Column(
         modifier.clip(shape)
@@ -414,18 +408,8 @@ private fun BroadcastTile(broadcast: Broadcast, onClick: () -> Unit, titleOverri
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             RemoteImage(broadcast.thumbnailUrl, Modifier.fillMaxSize())
-            CardActionIcon(broadcast, Modifier.align(Alignment.BottomEnd).padding(8.dp))
-            if (status != null) {
-                BasicText(
-                    status,
-                    Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(50))
-                        .background(if (broadcast.isLive == true) Color(0xFFB32036) else Color(0xEB071321))
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                )
-            }
+            CardActionIcon(broadcast, Modifier.align(Alignment.BottomStart).padding(8.dp))
+            CardBadges(broadcast, Modifier.align(Alignment.TopEnd).padding(8.dp))
         }
         Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
             BasicText(
@@ -450,9 +434,35 @@ private fun BroadcastTile(broadcast: Broadcast, onClick: () -> Unit, titleOverri
 }
 
 @Composable
+private fun CardBadges(broadcast: Broadcast, modifier: Modifier) {
+    val status = broadcast.cardStatus()
+    val live = broadcast.isLive == true
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (status != null) {
+            BasicText(
+                status,
+                Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50))
+                    .background(if (live) Color(0xFFCA1835) else Color(0xFFBABDC3))
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(if (live) Color.White else Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Black),
+            )
+        }
+        if (broadcast.showsPin()) {
+            Image(
+                painterResource(R.drawable.ic_pin), contentDescription = "Pinned X post",
+                modifier = Modifier.size(26.dp).clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.64f)).padding(5.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun CardActionIcon(broadcast: Broadcast, modifier: Modifier = Modifier) {
     val icon = when {
-        broadcast.isUpcoming -> R.drawable.ic_schedule
+        broadcast.isUpcoming && broadcast.isLive != true -> R.drawable.ic_schedule
         broadcast.contentKind == ContentKind.GALLERY -> R.drawable.ic_gallery
         broadcast.contentKind == ContentKind.COLLECTION -> R.drawable.ic_collection
         else -> R.drawable.ic_play
@@ -825,13 +835,24 @@ private fun ToggleRow(label: String, value: Boolean, onChange: (Boolean) -> Unit
 }
 
 @Composable
-private fun PlayerScreen(state: SpaceXTvState, onBack: () -> Unit) {
+private fun PlayerScreen(state: SpaceXTvState, onBack: () -> Unit, onLiveChanged: (Boolean) -> Unit) {
     BackHandler(onBack = onBack)
     val resolved = state.resolvedBroadcast
+    var playbackError by remember(resolved?.streamUrl) { mutableStateOf<String?>(null) }
     var hasPlaybackStarted by remember(resolved?.streamUrl) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
-            resolved != null -> VideoPlayer(resolved.streamUrl, onPlaybackStarted = { hasPlaybackStarted = true }, onPlaybackEnded = onBack)
+            playbackError != null -> CenterMessage(playbackError.orEmpty())
+            resolved != null -> VideoPlayer(
+                stream = resolved,
+                onPlaybackStarted = { hasPlaybackStarted = true },
+                onPlaybackEnded = onBack,
+                onLiveChanged = onLiveChanged,
+                onFailure = {
+                    playbackError = it
+                    hasPlaybackStarted = false
+                },
+            )
             state.playerError != null -> CenterMessage(state.playerError)
             else -> CenterMessage("Opening stream…")
         }
@@ -845,48 +866,6 @@ private fun PlayerScreen(state: SpaceXTvState, onBack: () -> Unit) {
             HeaderIconButton(R.drawable.ic_arrow_back, "Back", onBack, Modifier.align(Alignment.TopStart).padding(24.dp))
         }
     }
-}
-
-@Composable
-private fun VideoPlayer(url: String, onPlaybackStarted: () -> Unit, onPlaybackEnded: () -> Unit) {
-    val context = LocalContext.current
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = {
-            VideoView(context).apply {
-                val controller = MediaController(context).also { mediaController ->
-                    mediaController.setAnchorView(this)
-                }
-                tag = url
-                setVideoURI(Uri.parse(url))
-                setMediaController(controller)
-                setOnPreparedListener { player ->
-                    player.isLooping = false
-                    start()
-                    onPlaybackStarted()
-                    controller.hide()
-                }
-                setOnCompletionListener {
-                    onPlaybackEnded()
-                }
-                setOnClickListener {
-                    controller.show(3_000)
-                }
-                setOnTouchListener { _, event ->
-                    if (event.action == MotionEvent.ACTION_UP) {
-                        controller.show(3_000)
-                    }
-                    false
-                }
-            }
-        },
-        update = { view ->
-            if (view.tag != url) {
-                view.tag = url
-                view.setVideoURI(Uri.parse(url))
-            }
-        },
-    )
 }
 
 @Composable
@@ -1159,7 +1138,7 @@ private fun formatViewingTime(totalSeconds: Long): String {
 }
 
 @Composable
-private fun TvButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, isSelected: Boolean? = null) {
+internal fun TvButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, isSelected: Boolean? = null) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val shape = RoundedCornerShape(50)

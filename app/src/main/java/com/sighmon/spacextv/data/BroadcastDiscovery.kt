@@ -9,6 +9,28 @@ class BroadcastDiscovery(
     private val http: HttpClient = HttpClient(),
     private val resolver: BroadcastResolver = BroadcastResolver(http),
 ) {
+    private val checks = BroadcastChecks()
+    fun clearChecks() = checks.clear()
+
+    fun recordCheck(card: Broadcast, checked: Instant) {
+        val fingerprint = card.checkFingerprint ?: return
+        checks.record(fingerprint, BroadcastCheck(
+            card.streamUrl, card.thumbnailUrl, card.isLive, checked, checked.plusSeconds(900),
+        ))
+    }
+
+    suspend fun recheck(card: Broadcast): Broadcast {
+        val fingerprint = card.checkFingerprint ?: return card
+        val result = checks.lookup(fingerprint, null) { resolver.resolveStatusUrl(card.sourceUrl) }
+        if (result.live == null && result.stream == null) return card
+        return card.copy(
+            isLive = result.live,
+            isUpcoming = result.upcoming,
+            streamUrl = result.stream,
+            thumbnailUrl = result.thumbnail ?: card.thumbnailUrl,
+        )
+    }
+
     private val xCacheUrl = "https://www.sighmon.com/spacex-tv/x-cache.json"
     private val starshipPlaylistUrl = "https://content.spacex.com/api/spacex-website/media-playlist/starship"
     private val starshipFlightTestsPlaylistUrl = "https://content.spacex.com/api/spacex-website/media-playlist/starship-flight-tests"
@@ -57,6 +79,8 @@ class BroadcastDiscovery(
             .getOrElse { report += "Starship flight test discovery failed: ${it.message}"; emptyList() }
         report += "Starship flight test candidates: ${tests.size}"
 
+        val processed = cacheSnapshot?.optJSONObject("processed_cards")
+        var hits = 0
         val selectedX = mutableListOf<Pair<BroadcastCandidate, Broadcast>>()
         xCandidates.filter { !it.isAppendedSpaceXContent }.take(80).forEachIndexed { index, candidate ->
             if (candidate.requiresMediaCollection) {
@@ -82,20 +106,25 @@ class BroadcastDiscovery(
                 report += "Using X API media variant for ${candidate.statusUrl.substringAfterLast('/')}"
                 selectedX += candidate to candidate.toBroadcast(streamUrl = stream)
             } else {
-                report += "Probing ${index + 1}: ${candidate.statusUrl.substringAfterLast('/')}"
-                runCatching { resolver.resolveStatusUrl(candidate.statusUrl) }
-                    .onSuccess { resolved ->
-                        report += "Found page stream"
-                        selectedX += candidate to candidate.toBroadcast(
-                            streamUrl = resolved.streamUrl,
-                            thumbnailUrl = candidate.thumbnailUrl ?: resolved.thumbnailUrl,
-                            isLive = resolved.isLive,
-                        )
-                    }
-                    .onFailure { error ->
-                        report += "Deferring stream resolution: ${error.message}"
-                        selectedX += candidate to candidate.toBroadcast(isLive = false)
-                    }
+                val fingerprint = candidate.fingerprint
+                if (fingerprint == null) {
+                    selectedX += candidate to candidate.toBroadcast()
+                    return@forEachIndexed
+                }
+                val hosted = processed?.hostedCheck(candidate.originalPostId, fingerprint)
+                var probed = false
+                val check = checks.lookup(fingerprint, hosted) {
+                    probed = true
+                    resolver.resolveStatusUrl(candidate.statusUrl)
+                }
+                if (!probed) hits++
+                report += "Broadcast ${candidate.originalPostId}: live=${check.live}, upcoming=${check.upcoming}"
+                selectedX += candidate to candidate.toBroadcast(
+                    streamUrl = check.stream,
+                    thumbnailUrl = candidate.thumbnailUrl ?: check.thumbnail,
+                    isLive = check.live,
+                    checkFingerprint = fingerprint,
+                )
             }
         }
 
@@ -110,8 +139,8 @@ class BroadcastDiscovery(
             broadcasts = broadcasts,
             debugLines = report,
             xApiCacheGeneratedAt = cacheSnapshot?.optString("generated_at").toInstantOrNull(),
-            cardCheckHits = 0,
-            cardCheckMisses = selectedX.size,
+            cardCheckHits = hits,
+            cardCheckMisses = selectedX.size - hits,
         )
     }
 
@@ -199,6 +228,9 @@ class BroadcastDiscovery(
             isPinned = isPinned,
             sourceKind = sourceKind,
             originalPostId = postId,
+            fingerprint = linkedBroadcast?.takeIf { sourceKind == SourceKind.X_BROADCAST }?.let {
+                broadcastFingerprint(post, it, media, referencedMedia)
+            },
         )
     }
 
@@ -380,6 +412,7 @@ private data class BroadcastCandidate(
     val isAppendedSpaceXContent: Boolean = false,
     val isUpcoming: Boolean = false,
     val originalPostId: String = statusUrl,
+    val fingerprint: String? = null,
 ) {
     val requiresMediaCollection: Boolean
         get() = mediaItems.count { it.kind == MediaKind.VIDEO } > 1 ||
@@ -397,6 +430,7 @@ private data class BroadcastCandidate(
         contentKind: ContentKind = ContentKind.VIDEO,
         mediaItems: List<PostMediaItem> = this.mediaItems,
         isLive: Boolean? = null,
+        checkFingerprint: String? = null,
     ): Broadcast = Broadcast(
         title = title,
         subtitle = subtitle,
@@ -411,8 +445,9 @@ private data class BroadcastCandidate(
         galleryImages = galleryImages,
         mediaItems = mediaItems,
         isPinned = isPinned,
+        checkFingerprint = checkFingerprint,
         isLive = isLive,
-        isUpcoming = isUpcoming || (isLive != true && streamUrl == null && allowsDeferredStreamResolution),
+        isUpcoming = isLive != true && (isUpcoming || (isLive == false && streamUrl == null && allowsDeferredStreamResolution)),
     )
 }
 

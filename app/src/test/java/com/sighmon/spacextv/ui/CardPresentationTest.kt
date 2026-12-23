@@ -7,6 +7,8 @@ import com.sighmon.spacextv.data.MediaKind
 import com.sighmon.spacextv.data.PostMediaItem
 import com.sighmon.spacextv.data.SourceKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -20,10 +22,17 @@ class CardPresentationTest {
     )
 
     @Test fun timeSensitiveStatusTakesPriority() {
-        assertEquals("Live", post.copy(isLive = true).cardStatus())
-        assertEquals("Upcoming", post.copy(isUpcoming = true).cardStatus())
-        assertEquals("Pinned", post.cardStatus())
+        assertEquals("LIVE", post.copy(isLive = true, isUpcoming = true).cardStatus())
+        assertEquals("UPCOMING", post.copy(isUpcoming = true).cardStatus())
+        assertNull(post.cardStatus())
         assertNull(post.copy(isPinned = false).cardStatus())
+    }
+
+    @Test fun pinIsIndependentOfLiveStatus() {
+        assertTrue(post.copy(isLive = true).showsPin())
+        assertTrue(post.copy(isUpcoming = true).showsPin())
+        assertFalse(post.copy(isPinned = false).showsPin())
+        assertFalse(post.copy(sourceKind = SourceKind.HLS).showsPin())
     }
 
     @Test fun captionsDoNotRepeatPinsOrPostIds() {

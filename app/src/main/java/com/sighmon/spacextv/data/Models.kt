@@ -42,6 +42,7 @@ data class Broadcast(
     val isPinned: Boolean = false,
     val isLive: Boolean? = null,
     val isUpcoming: Boolean = false,
+    val checkFingerprint: String? = null,
 ) {
     val videoMediaItems: List<PostMediaItem> get() = mediaItems.filter { it.kind == MediaKind.VIDEO }
     val photoMediaItems: List<PostMediaItem> get() = mediaItems.filter { it.kind == MediaKind.PHOTO }

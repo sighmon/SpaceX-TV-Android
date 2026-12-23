@@ -50,7 +50,8 @@ Platform differences:
 
 - Apple-only iOS external display/AirPlay/Now Playing controls are not applicable to Android TV.
 - Android galleries retain the thumbnail browser and use on-screen controls; Apple-specific pinch/zoom and swipe-to-dismiss gestures are not ported.
-- Android playback currently uses platform `VideoView`; the Apple app uses `AVPlayerViewController`.
+- Android uses Media3 ExoPlayer for HLS and MP4. Live streams join near the live edge, while replays start at the beginning. After rewinding, open the controls and select **Go Live** to catch up.
+- Android reads live status from matching hosted X card checks and rechecks expired entries during discovery. A failed lookup preserves the last playable stream. Only confirmed pre-live broadcasts and CMS holding cards show **UPCOMING**.
 - Phone/tablet layouts are intended for easier testing and use the same feature set with compact spacing; the primary product target remains Android TV.
 
 ## Build
